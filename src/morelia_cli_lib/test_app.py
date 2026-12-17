@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+"""from dataclasses import dataclass
 from typing import Any, Union, Unpack
 
 from app import App
@@ -32,4 +32,4 @@ test_node = app.add_node(
 test_node2 = app.add_node(
     "test_node2", NodeType.SINGLE_INPUT, "type anything...")
 
-app.start()
+app.start()"""

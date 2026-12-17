@@ -7,6 +7,10 @@ from errors import (CallbackTypeMissmatchError, HookDefinedError,
                     HookNotDefinedError, NodeDoesNotExistError)
 from utils import remove_from_dict_if_key_exists
 
+NO_INPUT_HOOKS = ["enter", "exit"]
+SINGLE_INPUT_HOOKS = ["input", "on_invalid"]
+MULTI_INPUT_HOOKS = ["update"]
+
 
 class PrevReturnValues:
     def __init__(self) -> None:
@@ -73,19 +77,6 @@ class AppInterface:
 
     def remove_node(self, name: str) -> None:
         self._app.remove_node(name)
-
-    def add_callback(
-        self, node_name: str, callback: HookCallback, _type: HookType
-    ) -> None:
-        self._app.add_callback(node_name, callback, _type)
-
-    def modify_callback(
-        self, node_name: str, callback: HookCallback, _type: HookType
-    ) -> None:
-        self._app.modify_callback(node_name, callback, _type)
-
-    def remove_callback(self, node_name: str, _type: HookType) -> None:
-        self._app.remove_callback(node_name, _type)
 
     def add_global_input_hook(self, value: str, callback: HookCallback) -> None:
         self._app.add_global_input_hook(value, callback)
@@ -307,13 +298,12 @@ class NodeInterface:
 
     def remove_callback(self, _type: HookType) -> None:
         hook_name = _type.name.lower()
-        remove_from_dict_if_key_exists(
-            hook_name, self._hooks[self.node_name], HookNotDefinedError(
-                hook_name)
-        )
+        if self._app._hooks[self.node_name][hook_name] is None:
+            raise HookNotDefinedError(hook_name)
+        self._app._hooks[self.node_name][hook_name] = None
 
     def hook_defined(self, _type: HookType) -> bool:
-        return self._app._hooks[self.node_name].get(_type.name.lower()) is None
+        return not self._app._hooks[self.node_name].get(_type.name.lower()) is None
 
     def modify_callback(
         self,

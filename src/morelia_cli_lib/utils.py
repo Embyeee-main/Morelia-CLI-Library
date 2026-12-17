@@ -20,24 +20,20 @@ def add_to_dict_if_key_not_exists(
     dict_: dict[str, Any],
     raises: MoreliaException = None,
 ) -> dict[str, Any]:
-    if raises is None:
-        raises = NodeExistsError(key)
     if key not in dict_:
         dict_[key] = value
     else:
-        raise raises(key)
+        raise raises or NodeExistsError(key)
     return dict_
 
 
 def remove_from_dict_if_key_exists(
     key: str, dict_: dict[str, Any], raises: MoreliaException = None
 ) -> dict[str, Any]:
-    if raises is None:
-        raises = NodeDoesNotExistError(key)
     if key in dict_:
         dict_.pop(key)
     else:
-        raise raises(key)
+        raise raises or NodeDoesNotExistError(key)
     return dict_
 
 
@@ -47,10 +43,8 @@ def update_dict_if_key_exists(
     dict_: dict[str, Any],
     raises: MoreliaException = None,
 ) -> dict[str, Any]:
-    if raises is None:
-        raises = NodeDoesNotExistError(key)
     if key in dict_:
         dict_[key] = value
     else:
-        raise raises(key)
+        raise raises or NodeDoesNotExistError(key)
     return dict_
