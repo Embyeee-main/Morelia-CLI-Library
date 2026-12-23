@@ -4,16 +4,16 @@ from typing import Any, Optional, Union, Unpack
 
 import pytest
 
-import app as app_module
-import app_data as app_data_module
-from app import App, LastNode, NextNode
-from app_data import CallbackArgs, GlobalEventHook
-from errors import (CallbackTypeMissmatchError, HookNotDefinedError,
+import morelia_cli_lib.app as app_module
+import morelia_cli_lib.app_data as app_data_module
+from morelia_cli_lib.app import App, LastNode, NextNode
+from morelia_cli_lib.app_data import CallbackArgs, GlobalEventHook
+from morelia_cli_lib.errors import (CallbackTypeMissmatchError, HookNotDefinedError,
                     HookTypeError, InvalidInputException, MoreliaException,
                     NodeDoesNotExistError)
-from hooks import HookType
-from morelina_types import BaseState, InvalidInput, NodeReturn, NodeType
-from node_data import Node
+from morelia_cli_lib.hooks import HookType
+from morelia_cli_lib.morelina_types import BaseState, InvalidInput, NodeReturn, NodeType
+from morelia_cli_lib.node_data import Node
 
 
 
