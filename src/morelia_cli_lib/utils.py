@@ -1,11 +1,10 @@
 from enum import Enum, auto
 from typing import Any, Callable
 
-from errors import MoreliaException, NodeDoesNotExistError, NodeExistsError
-
-
-class NoFunction(Enum):
-    NO_FUNC = auto()
+from errors import MoreliaException, NodeDoesNotExistError, NodeExistsError, CallbackTypeMissmatchError
+from hooks import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
+                   HookType, get_signature)
+from morelina_types import NodeType, NoFunction
 
 
 def call_func_if_not_none(func: Callable[[Any], Any], **kwargs) -> Any:
@@ -48,3 +47,35 @@ def update_dict_if_key_exists(
     else:
         raise raises or NodeDoesNotExistError(key)
     return dict_
+
+
+def get_value_from_dict_if_key_exists(
+    key: str, dict_: dict[str, Any], raises: MoreliaException = None
+) -> Any:
+    if key in dict_:
+        return dict_[key]
+    else:
+        raise raises or NodeDoesNotExistError(key)
+
+
+def hook_matches_node_type(node_type: NodeType, hook_type: HookType) -> bool:
+    hook_name = hook_type.name.lower()
+    match node_type:
+        case NodeType.NO_INPUT:
+            valid_nodes = NO_INPUT_HOOKS
+        case NodeType.SINGLE_INPUT:
+            valid_nodes = NO_INPUT_HOOKS + SINGLE_INPUT_HOOKS
+        case NodeType.MULTI_INPUT:
+            valid_nodes = NO_INPUT_HOOKS + SINGLE_INPUT_HOOKS + MULTI_INPUT_HOOKS
+        case _:
+            raise TypeError("node type is not valid")
+    return hook_name in valid_nodes
+
+
+def check_func_sig_if(
+    hook_type: HookType, func: Callable[[Any], Any], check: bool = True
+) -> None:
+    if check:
+        sig = get_signature(func)
+        if not hook_type.value.check_sig_eq(sig):
+            raise CallbackTypeMissmatchError(sig, hook_type.value.sig)

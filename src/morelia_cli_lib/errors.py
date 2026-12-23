@@ -27,3 +27,24 @@ class HookDefinedError(MoreliaException):
 class HookNotDefinedError(MoreliaException):
     def __init__(self, hook: str) -> None:
         super().__init__(f"Hook {hook} does not exist.")
+
+
+class HookTypeError(MoreliaException):
+    def __init__(self, hook_type: str, node_type: str) -> None:
+        super().__init__(
+            f"Hook {hook_type} is not valid for node type {node_type}")
+
+
+class InvalidInputException(MoreliaException):
+    def __init__(self, _input: str) -> None:
+        super().__init__(f"{_input} is invalid.")
+
+
+class SubjectExistsError(MoreliaException):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"Subject {name} already exists")
+
+
+class SubjectDoesNotExistsError(MoreliaException):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"Subject {name} does not exist")

@@ -1,18 +1,23 @@
-from inspect import signature
 from sys import stdin, stdout
 from typing import IO, Any, Callable, Optional, Union, Unpack
 
-from common import set_hooks_to_default
-from data import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
-                  AppInterface, AppState, BaseState, CallbackArgs,
-                  HookCallback, HookType, Node, NodeInterface, NodeReturn,
-                  NodeType, PrevReturnValues)
-from errors import (CallbackTypeMissmatchError, HookDefinedError,
-                    HookNotDefinedError, MoreliaException,
+from app_data import (AppInterface, AppState, CallbackArgs, GlobalEventHook,
+                      HookCallback, PrevReturnValues)
+from errors import (HookDefinedError, HookNotDefinedError,
+                    InvalidInputException, MoreliaException,
                     NodeDoesNotExistError)
-from utils import (NoFunction, add_to_dict_if_key_not_exists,
-                   call_func_if_not_none, remove_from_dict_if_key_exists,
-                   update_dict_if_key_exists)
+from hooks import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
+                   HookType, get_signature, set_hooks_to_default)
+from morelina_types import (BaseState, InvalidInput, NodeReturn, NodeType,
+                            NoFunction)
+from node_data import Node, NodeInterface
+from observer import Observer
+from utils import (add_to_dict_if_key_not_exists, call_func_if_not_none,
+                   check_func_sig_if, get_value_from_dict_if_key_exists,
+                   remove_from_dict_if_key_exists, update_dict_if_key_exists)
+
+
+_NO_VALUE = object()  # lets None be passed to callbacks as a real value
 
 
 class Quit(MoreliaException):
@@ -20,12 +25,31 @@ class Quit(MoreliaException):
         super().__init__(code)
 
 
+class NextNode(MoreliaException):
+    def __init__(self) -> None:
+        super().__init__(None)
+
+
+class LastNode(MoreliaException):
+    def __init__(self) -> None:
+        super().__init__(None)
+
+
 def callback_matches_hook_type(func: HookCallback, _type: HookType) -> None:
-    return _type.value.check_sig_eq(signature(func))
+    return _type.value.check_sig_eq(get_signature(func))
 
 
-def generic_quit_func(args) -> None:
+def default_quit_func(args: CallbackArgs, value: Any) -> None:
     raise Quit(0)
+
+
+def default_edge_hist_func(
+    args: CallbackArgs, value: Union[str, GlobalEventHook]
+) -> None:
+    args.app_interface.output_value(
+        f"At {
+            "end" if value is GlobalEventHook.RIGHT_EDGE_OF_HISTORY else "beginning"} of history."
+    )
 
 
 class App:
@@ -39,40 +63,51 @@ class App:
         **kwargs: Any,
     ) -> None:
         self._input_hooks: dict[str, HookCallback] = {
-            "q": generic_quit_func,
-            "quit": generic_quit_func,
+            "q": default_quit_func,
+            "quit": default_quit_func,
         }
-        if not HookType.APP_INIT.value.check_sig_eq(signature(init)):
-            raise CallbackTypeMissmatchError(
-                signature(init), HookType.APP_INIT.value.sig
-            )
-        if update is not None:
-            if not HookType.APP_UPDATE.value.check_sig_eq(signature(update)):
-                raise CallbackTypeMissmatchError(
-                    signature(update), HookType.APP_UPDATE.value.sig
-                )
-        if exit_ is not None:
-            if not HookType.APP_EXIT.value.check_sig_eq(signature(exit_)):
-                raise CallbackTypeMissmatchError(
-                    signature(exit_), HookType.APP_EXIT.value.sig
-                )
+        self._event_hooks: dict[str, Observer] = dict()
 
+        self._global_event_hooks: dict[GlobalEventHook, Observer] = {
+            GlobalEventHook.BACK_HISTORY: Observer(),
+            GlobalEventHook.FOWARD_HISTORY: Observer(),
+            GlobalEventHook.LEFT_EDGE_OF_HISTORY: Observer(),
+            GlobalEventHook.RIGHT_EDGE_OF_HISTORY: Observer(),
+        }
+        self._global_event_hooks[GlobalEventHook.LEFT_EDGE_OF_HISTORY].subscribe(
+            "default", default_edge_hist_func
+        )
+        self._global_event_hooks[GlobalEventHook.RIGHT_EDGE_OF_HISTORY].subscribe(
+            "default", default_edge_hist_func
+        )
+
+        check_func_sig_if(HookType.APP_INIT, init)
+        check_func_sig_if(HookType.APP_UPDATE, update, update is not None)
+        check_func_sig_if(HookType.APP_EXIT, exit_, exit_ is not None)
+
+        self._init = init
+        self._init_kwargs = kwargs
+        self._entry_point = entry_point
         self._state = init(**kwargs)
         self._update = update
         self._exit = exit_
-        self._hooks: dict[str, dict[str, HookCallback]] = dict()
+        self._node_hooks: dict[str, dict[str, HookCallback]] = dict()
         self._nodes: dict[str, Node] = dict()
         self._history: list[str] = [entry_point]
-        self._current_node = entry_point
         self._input_stream = input_stream
         self._history_pointer = 0
+        self._arrived = True  # whether the next node run should call enter
+        self._running: Optional[str] = None
+        self._pending_removal: set[str] = set()
+        self._buffers: dict[str, list[Any]] = dict()  # unfinished multi-input values
+        self._started = False
         self._app_state = AppState()
         self._app_interface = AppInterface(self)
 
     def _set_hooks_to_default(self, name: str, _type: NodeType) -> None:
-        add_to_dict_if_key_not_exists(name, dict(), self._hooks)
+        add_to_dict_if_key_not_exists(name, dict(), self._node_hooks)
         set_hooks_to_default(
-            self._hooks,
+            self._node_hooks,
             name,
             _type,
             NO_INPUT_HOOKS,
@@ -80,199 +115,322 @@ class App:
             MULTI_INPUT_HOOKS,
         )
 
-    def add_node(
-        self,
-        name: str,
-        _type: NodeType,
-        prompt: Union[str, Callable[[CallbackArgs], str]],
-        default_next_node: str = None,
-    ) -> NodeInterface:
+    def add_node(self, node: Node) -> NodeInterface:
+        check_func_sig_if(
+            HookType.PROMPT,
+            node.prompt,
+            node.prompt is not None and not isinstance(node.prompt, str),
+        )
+        add_to_dict_if_key_not_exists(node.name, node, self._nodes)
         add_to_dict_if_key_not_exists(
-            name, Node(_type, prompt, default_next_node), self._nodes
+            node.name, PrevReturnValues(), self._app_state.prev_return_values
         )
-        add_to_dict_if_key_not_exists(
-            name, PrevReturnValues(), self._app_state.prev_return_values
-        )
-        self._set_hooks_to_default(name, _type)
-        return NodeInterface(self, name)
-
-    def modify_node(
-        self,
-        name: str,
-        _type: NodeType,
-        prompt: Union[str, Callable[[BaseState], str]],
-        default_next_node: str = None,
-        reset_hooks: bool = False,
-        reset_prev_values: bool = False,
-    ) -> None:
-        update_dict_if_key_exists(
-            name, Node(_type, prompt, default_next_node), self._nodes
-        )
-        if reset_hooks:
-            remove_from_dict_if_key_exists(
-                name, self._hooks, HookNotDefinedError(name))
-            self._set_hooks_to_default(name, _type)
-        if reset_prev_values:
-            update_dict_if_key_exists(
-                name, PrevReturnValues(), self._app_state.prev_return_values
-            )
-
-    def remove_node(self, name: str) -> None:
-        remove_from_dict_if_key_exists(name, self._hooks)
-        remove_from_dict_if_key_exists(name, self._nodes)
-        remove_from_dict_if_key_exists(
-            name, self._app_state.prev_return_values)
-        new_history = []
-        for node in self._history:
-            if node == name:
-                continue
-            new_history.append(node)
-        self._history = new_history
+        self._set_hooks_to_default(node.name, node.type)
+        return NodeInterface(self, node)
 
     def node_exists(self, name: str) -> bool:
         if not isinstance(name, str):
             return False
         return name in self._nodes
 
-    def add_global_input_hook(self, value: str, callback: HookCallback) -> None:
+    def add_input_hook(self, value: str, callback: HookCallback) -> None:
         add_to_dict_if_key_not_exists(
             value, callback, self._input_hooks, HookDefinedError(value)
         )
 
-    def modify_global_input_hook(self, value: str, callback: HookCallback) -> None:
+    def modify_input_hook(self, value: str, callback: HookCallback) -> None:
         update_dict_if_key_exists(
             value, callback, self._input_hooks, HookNotDefinedError(value)
         )
 
-    def remove_global_input_hook(self, value: str) -> None:
+    def remove_input_hook(self, value: str) -> None:
         remove_from_dict_if_key_exists(
             value, self._input_hooks, HookNotDefinedError(value)
         )
 
-    def _set_node_as_next(self) -> None:
-        if self._history_pointer + 1 >= len(self._history):
-            return
-        self._history_pointer += 1
+    def add_event_hook(self, name: str) -> None:
+        add_to_dict_if_key_not_exists(
+            name, Observer(), self._event_hooks, HookDefinedError(name)
+        )
 
-    def _set_node_as_last(self) -> None:
-        if self._history_pointer - 1 < 0:
-            return
-        self._history_pointer -= 1
+    def remove_event_hook(self, name: str) -> None:
+        remove_from_dict_if_key_exists(
+            name, self._event_hooks, HookNotDefinedError(name)
+        )
 
-    def _set_current_node(self, next_node: Union[str, NodeReturn]) -> None:
-        if isinstance(next_node, str):
-            if not self._history_pointer == len(self._history) - 1:
-                self._history = self._history[: self._history_pointer]
-            self._history_pointer = len(self._history)
-            self._history.append(next_node)
-            self._current_node = next_node
-        elif next_node is NodeReturn.NEXT_NODE:
-            self._set_node_as_next()
-        elif next_node is NodeReturn.LAST_NODE:
-            self._set_node_as_last()
-        elif next_node not in self._nodes:
-            raise NodeDoesNotExistError(next_node)
+    def subscribe_event_hook(
+        self,
+        event_name: Union[str, GlobalEventHook],
+        subject_name: str,
+        func: HookCallback,
+    ) -> None:
+        check_func_sig_if(HookType.EVENT_HOOK, func)
+        dict_ = (
+            self._global_event_hooks
+            if isinstance(event_name, GlobalEventHook)
+            else self._event_hooks
+        )
+        hook = get_value_from_dict_if_key_exists(
+            event_name, dict_, HookNotDefinedError(event_name)
+        )
+        hook.subscribe(subject_name, func)
 
-    def get_current_node(self) -> str:
+    def modify_event_hook(
+        self,
+        event_name: Union[str, GlobalEventHook],
+        subject_name: str,
+        func: HookCallback,
+    ) -> None:
+        check_func_sig_if(HookType.EVENT_HOOK, func)
+        dict_ = (
+            self._global_event_hooks
+            if isinstance(event_name, GlobalEventHook)
+            else self._event_hooks
+        )
+        hook = get_value_from_dict_if_key_exists(
+            event_name, dict_, HookNotDefinedError(event_name)
+        )
+        hook.modify(subject_name, func)
+
+    def unsubscribe_event_hook(
+        self, event_name: Union[str, GlobalEventHook], subject_name: str
+    ) -> None:
+        dict_ = (
+            self._global_event_hooks
+            if isinstance(event_name, GlobalEventHook)
+            else self._event_hooks
+        )
+        hook = get_value_from_dict_if_key_exists(
+            event_name, dict_, HookNotDefinedError(event_name)
+        )
+        hook.unsubscribe(subject_name)
+
+    def notify_event_hook(self, name: Union[str, GlobalEventHook]) -> None:
+        dict_: dict[Union[str, GlobalEventHook], Observer] = (
+            self._global_event_hooks
+            if isinstance(name, GlobalEventHook)
+            else self._event_hooks
+        )
+        hook: Observer = get_value_from_dict_if_key_exists(
+            name, dict_, HookNotDefinedError(name)
+        )
+        self._call_func_with_args(hook.notify, name)
+
+    # ---------------------------------------------------------------- removal
+
+    def _remove_node(self, node: Node) -> None:
+        name = node.name
+        if self._nodes.get(name) is not node or name in self._pending_removal:
+            raise NodeDoesNotExistError(name)
+        if name == self._running:
+            self._pending_removal.add(name)  # deleted once it has finished
+        else:
+            self._delete_node(name, keep_current=True)
+
+    def _delete_node(self, name: str, keep_current: bool) -> None:
+        """Delete a node and its history.
+
+        keep_current leaves the current history entry in place, so that removing
+        the node about to run raises NodeDoesNotExistError instead of silently
+        running a different one.
+        """
+        del self._nodes[name]
+        del self._node_hooks[name]
+        del self._app_state.prev_return_values[name]
+        self._buffers.pop(name, None)
+
+        current = self._history_pointer
+        kept: list[str] = []
+        pointer = 0
+        for index, entry in enumerate(self._history):
+            if entry == name and not (keep_current and index == current):
+                if index == current:
+                    self._arrived = True
+                continue
+            if index < current:
+                pointer += 1
+            kept.append(entry)
+        self._history = kept
+        self._history_pointer = max(0, min(pointer, len(kept) - 1))
+
+    def _delete_pending(self) -> None:
+        while self._pending_removal:
+            self._delete_node(self._pending_removal.pop(), keep_current=False)
+
+    # ------------------------------------------------------------- navigation
+
+    def _move(self, destination: Union[str, NodeReturn]) -> Optional[GlobalEventHook]:
+        """Update history. Return the event hook to notify, if any."""
+        if destination is NodeReturn.QUIT:
+            raise Quit(0)
+        if destination is NodeReturn.NEXT_NODE:
+            step, edge, moved = (1, GlobalEventHook.RIGHT_EDGE_OF_HISTORY,
+                                 GlobalEventHook.FOWARD_HISTORY)
+        elif destination is NodeReturn.LAST_NODE:
+            step, edge, moved = (-1, GlobalEventHook.LEFT_EDGE_OF_HISTORY,
+                                 GlobalEventHook.BACK_HISTORY)
+        else:
+            if destination not in self._nodes or destination in self._pending_removal:
+                raise NodeDoesNotExistError(destination)
+            # keep everything up to and including the current node
+            self._history = self._history[: self._history_pointer + 1]
+            self._history.append(destination)
+            self._history_pointer = len(self._history) - 1
+            self._arrived = True
+            return None
+
+        target = self._history_pointer + step
+        if not 0 <= target < len(self._history):
+            return edge
+        self._history_pointer = target
+        self._arrived = True
+        return moved
+
+    def _leave(self, destination: Union[str, NodeReturn]) -> None:
+        self._running = None
+        event = self._move(destination)
+        self._delete_pending()
+        if event is not None:
+            self.notify_event_hook(event)
+
+    def get_current_node(self) -> Optional[str]:
+        if not self._history:
+            return None
         return self._history[self._history_pointer]
 
-    def _call_func_with_args(self, func: HookCallback, value: Any = None) -> Any:
-        args = (
-            {
-                "args": CallbackArgs(self._state, self._app_state, self._app_interface),
-                "value": value,
-            }
-            if value is not None
-            else {
-                "args": CallbackArgs(self._state, self._app_state, self._app_interface)
-            }
-        )
+    # -------------------------------------------------------------- execution
+
+    def _call_func_with_args(self, func: HookCallback, value: Any = _NO_VALUE) -> Any:
+        args = {"args": CallbackArgs(self._state, self._app_state, self._app_interface)}
+        if value is not _NO_VALUE:
+            args["value"] = value
         return call_func_if_not_none(func, **args)
 
-    def _get_single_input(self, name: str, node: dict[str, Any]) -> Any:
+    def _handle_invalid_input(
+        self, node: Node, hooks: dict[str, HookCallback], cur_input: str
+    ) -> None:
+        if (
+            self._call_func_with_args(hooks["on_invalid"], cur_input)
+            is NoFunction.NO_FUNC
+        ):
+            self._app_interface.output_value(node.default_on_invalid)
+
+    def _get_single_input(self, node: Node, hooks: dict[str, HookCallback]) -> Any:
         while True:
-            prompt = self._nodes.get(name).prompt
-            stdout.write(prompt if isinstance(
-                prompt, str) else prompt(self._state))
+            prompt = node.prompt
+            if callable(prompt):
+                prompt = self._call_func_with_args(prompt)
+            stdout.write(prompt or "")
             stdout.flush()
-            cur_input = self._input_stream.readline().strip("\n")
+
+            line = self._input_stream.readline()
+            if not line:  # end of input
+                raise Quit(0)
+            cur_input = line.strip("\n")
+
             if cur_input in self._input_hooks:
-                self._call_func_with_args(self._input_hooks[cur_input])
-            parsed = call_func_if_not_none(
-                node["input"], state=self._state, value=cur_input
-            )
+                self._call_func_with_args(self._input_hooks[cur_input], cur_input)
+                continue
+            try:
+                parsed = self._call_func_with_args(hooks["input"], cur_input)
+            except InvalidInputException:
+                parsed = InvalidInput
+            if parsed is InvalidInput:
+                self._handle_invalid_input(node, hooks, cur_input)
+                continue
+
             if parsed is NoFunction.NO_FUNC:
                 parsed = cur_input
-            elif parsed is NodeReturn.INVALID_INPUT:
-                self._call_func_with_args(node["on_invalid"], cur_input)
-                continue
+            self._app_state.prev_return_values[node.name].add_value(parsed)
             return parsed
 
-    def _init_node(self, name: str) -> dict[str, Any]:
-        if (node := self._hooks.get(name)) is None:
-            raise NodeDoesNotExistError(name)
-        self._call_func_with_args(node["enter"])
-        return node
-
-    def _exit_node(self, name: str, node: dict[str, Any], parsed: Any) -> None:
-        next_node = self._call_func_with_args(node["exit"], parsed)
-        if isinstance(next_node, str) and not self.node_exists(next_node):
-            raise NodeDoesNotExistError(name)
-        elif next_node is NoFunction.NO_FUNC:
-            n = self._nodes.get(name)
-            if n.default_next_node is not None:
-                next_node = n.default_next_node
-            else:
-                raise Quit(0)
-        self._set_current_node(next_node)
-        self._app_state.prev_return_values[name].add_value(parsed)
-
-    def _call_no_input_node(self, name: str) -> None:
-        node = self._init_node(name)
-        next_node = self._call_func_with_args(node["exit"], False)
-        self._set_current_node(next_node)
-
-    def _call_single_input_node(self, name: str) -> None:
-        node = self._init_node(name)
-        parsed = self._get_single_input(name, node)
-        self._exit_node(name, node, parsed)
-
-    def _call_multi_input_node(self, name: str) -> None:
-        node = self._init_node(name)
-        buf = []
+    def _get_multi_input(self, node: Node, hooks: dict[str, HookCallback]) -> list[Any]:
+        # The buffer outlives navigation away, so it is restored on return.
+        buf = self._buffers.setdefault(node.name, [])
         while True:
-            parsed = self._get_single_input(name, node)
-            buf.append(parsed)
-            quit_ = self._call_func_with_args(node["update"], buf)
-            if quit_ is NoFunction.NO_FUNC:
-                continue
-            elif not quit_:
-                break
-        self._exit_node(name, node, parsed)
+            buf.append(self._get_single_input(node, hooks))
+            if not self._call_func_with_args(hooks["update"], buf):
+                return self._buffers.pop(node.name, buf)
 
-    def _call_current_node(self) -> None:
-        match self._nodes.get((name := self._history[self._history_pointer])).type:
+    def _check_update_callback(self, node: Node) -> None:
+        if (
+            node.type is NodeType.MULTI_INPUT
+            and self._node_hooks[node.name]["update"] is None
+        ):
+            raise MoreliaException(f"Node {node.name} has no update callback.")
+
+    def _run_current_node(self) -> Union[str, NodeReturn]:
+        """Run the current node and return where to go next."""
+        if not self._history:  # the last node removed itself
+            raise Quit(0)
+        name = self.get_current_node()
+        if (node := self._nodes.get(name)) is None:
+            raise NodeDoesNotExistError(name)
+        self._check_update_callback(node)
+        hooks = self._node_hooks[name]
+        self._running = name
+
+        if self._arrived:
+            self._arrived = False
+            self._call_func_with_args(hooks["enter"])
+
+        match node.type:
             case NodeType.NO_INPUT:
-                self._call_no_input_node(name)
+                value = False
             case NodeType.SINGLE_INPUT:
-                self._call_single_input_node(name)
+                value = self._get_single_input(node, hooks)
             case NodeType.MULTI_INPUT:
-                self._call_multi_input_node(name)
+                value = self._get_multi_input(node, hooks)
 
-    def start(self) -> None:
-        if self._current_node not in self._nodes:
-            raise NodeDoesNotExistError(self._current_node)
+        destination = self._call_func_with_args(hooks["exit"], value)
+        if destination is NoFunction.NO_FUNC or destination is None:
+            destination = node.default_next_node
+            if destination is None:
+                destination = NodeReturn.QUIT
+        return destination
+
+    def _run(self) -> None:
+        move = None  # set when NextNode or LastNode is raised
         while True:
             try:
-                self._call_current_node()
-                self._call_func_with_args(self._update)
-            except Quit as e:
-                self._call_func_with_args(self._exit)
-                exit(e.args[0])
-            except KeyboardInterrupt:
-                self._call_func_with_args(self._exit)
-                exit(0)
-            """except Exception as e:
-                self._call_global_functions(self._exit)
-                print(str(e))
-                exit(-1)"""
+                if move is None:
+                    self._leave(self._run_current_node())
+                    self._call_func_with_args(self._update)
+                else:
+                    destination, move = move, None
+                    self._leave(destination)
+            except NextNode:
+                move = NodeReturn.NEXT_NODE
+            except LastNode:
+                move = NodeReturn.LAST_NODE
+
+    def _reset(self) -> None:
+        if self._started:
+            self._state = self._init(**self._init_kwargs)
+            for name in self._app_state.prev_return_values:
+                self._app_state.prev_return_values[name] = PrevReturnValues()
+        self._started = True
+        self._history = [self._entry_point]
+        self._history_pointer = 0
+        self._arrived = True
+        self._buffers.clear()
+
+    def start(self) -> int:
+        """Run until the app ends and return the exit code."""
+        self._reset()
+        code = 0
+        try:
+            if self._entry_point not in self._nodes:
+                raise NodeDoesNotExistError(self._entry_point)
+            for node in self._nodes.values():
+                self._check_update_callback(node)
+            self._run()
+        except Quit as e:
+            code = e.args[0]
+        except KeyboardInterrupt:
+            code = 130
+        finally:
+            self._running = None
+            self._delete_pending()
+            self._call_func_with_args(self._exit)
+        return code
