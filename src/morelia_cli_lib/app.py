@@ -571,6 +571,7 @@ class App:
             case NodeType.MULTI_INPUT:
                 value = self._get_multi_input(node, hooks)
 
+        self._app_interface.output_value()
         destination = self._call_func_with_args(hooks["exit"], value)
         if destination is NoFunction.NO_FUNC or destination is None:
             destination = node.default_next_node

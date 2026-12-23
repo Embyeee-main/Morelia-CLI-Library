@@ -18,6 +18,7 @@ class GlobalEventHook(Enum):
     BACK_HISTORY and FOWARD_HISTORY fire after a successful move. The two
     edge events fire when there is nowhere further to go.
     """
+
     BACK_HISTORY = auto()
     FOWARD_HISTORY = auto()
     LEFT_EDGE_OF_HISTORY = auto()
@@ -26,11 +27,13 @@ class GlobalEventHook(Enum):
 
 class App:
     """Placeholder used only for type hints, to avoid a circular import."""
+
     pass
 
 
 class AppState:
     """Data the app tracks: previous values, keyed by node name."""
+
     def __init__(self) -> None:
         self.prev_return_values: dict[str, PrevReturnValues] = {}
 
@@ -41,6 +44,7 @@ class AppInterface:
 
     The methods behave like those of the same name on App.
     """
+
     def __init__(self, app: App) -> None:
         self._app = app
 
@@ -75,7 +79,7 @@ class AppInterface:
         """Return True if a node with this name is registered."""
         return self._app.node_exists(name)
 
-    def output_value(self, value: str, end="\n") -> None:
+    def output_value(self, value: str = "", end="\n") -> None:
         """Write value followed by end to standard output."""
         stdout.write(value + end)
         stdout.flush()
@@ -118,6 +122,7 @@ class AppInterface:
 
 class PrevReturnValues:
     """The parsed values one node has produced, oldest first."""
+
     def __init__(self) -> None:
         self.prev_values: list[Any] = []
 
@@ -147,6 +152,7 @@ class CallbackArgs(Generic[T]):
         app_state: Previous values of each node.
         app_interface: Output, and node and hook management.
     """
+
     state: BaseState
     app_state: AppState
     app_interface: AppInterface
