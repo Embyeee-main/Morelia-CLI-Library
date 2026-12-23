@@ -195,7 +195,7 @@ class App:
             return False
         return name in self._nodes
 
-    def add_input_hook(self, value: str, callback: HookCallback) -> None:
+    def add_input_hook(self, callback: HookCallback, *values: str) -> None:
         """
         Add a command that works at any prompt, handled before the node's parser.
 
@@ -209,9 +209,10 @@ class App:
         Raises:
             HookDefinedError: A hook already exists for value.
         """
-        add_to_dict_if_key_not_exists(
-            value, callback, self._input_hooks, HookDefinedError(value)
-        )
+        for value in values:
+            add_to_dict_if_key_not_exists(
+                value, callback, self._input_hooks, HookDefinedError(value)
+            )
 
     def modify_input_hook(self, value: str, callback: HookCallback) -> None:
         """
