@@ -1,10 +1,10 @@
 from enum import Enum, auto
 from typing import Any, Callable
 
-from errors import MoreliaException, NodeDoesNotExistError, NodeExistsError, CallbackTypeMissmatchError
-from hooks import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
+from .errors import MoreliaException, NodeDoesNotExistError, NodeExistsError, CallbackTypeMissmatchError
+from .hooks import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
                    HookType, get_signature)
-from morelina_types import NodeType, NoFunction
+from .morelina_types import NodeType, NoFunction
 
 
 def call_func_if_not_none(func: Callable[[Any], Any], **kwargs) -> Any:

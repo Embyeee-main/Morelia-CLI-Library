@@ -3,7 +3,7 @@ from enum import Enum, auto
 from sys import stdout
 from typing import Any, Callable, Generic, TypeVar, Union
 
-from morelina_types import BaseState, NodeType
+from .morelina_types import BaseState, NodeType
 
 type HookCallback = None
 
@@ -34,7 +34,7 @@ class AppInterface:
     def add_node(
         self, name: str, _type: NodeType, prompt: Union[str, Callable[[BaseState], str]]
     ):
-        from node_data import Node  # local: node_data imports this module
+        from .node_data import Node  # local: node_data imports this module
 
         return self._app.add_node(Node(name, _type, prompt))
 

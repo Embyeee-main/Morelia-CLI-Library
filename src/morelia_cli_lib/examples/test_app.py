@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import Any, Union, Unpack
 
 from app import App

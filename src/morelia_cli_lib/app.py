@@ -1,18 +1,18 @@
 from sys import stdin, stdout
 from typing import IO, Any, Callable, Optional, Union, Unpack
 
-from app_data import (AppInterface, AppState, CallbackArgs, GlobalEventHook,
+from .app_data import (AppInterface, AppState, CallbackArgs, GlobalEventHook,
                       HookCallback, PrevReturnValues)
-from errors import (HookDefinedError, HookNotDefinedError,
+from .errors import (HookDefinedError, HookNotDefinedError,
                     InvalidInputException, MoreliaException,
                     NodeDoesNotExistError)
-from hooks import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
+from .hooks import (MULTI_INPUT_HOOKS, NO_INPUT_HOOKS, SINGLE_INPUT_HOOKS,
                    HookType, get_signature, set_hooks_to_default)
-from morelina_types import (BaseState, InvalidInput, NodeReturn, NodeType,
+from .morelina_types import (BaseState, InvalidInput, NodeReturn, NodeType,
                             NoFunction)
-from node_data import Node, NodeInterface
-from observer import Observer
-from utils import (add_to_dict_if_key_not_exists, call_func_if_not_none,
+from .node_data import Node, NodeInterface
+from .observer import Observer
+from .utils import (add_to_dict_if_key_not_exists, call_func_if_not_none,
                    check_func_sig_if, get_value_from_dict_if_key_exists,
                    remove_from_dict_if_key_exists, update_dict_if_key_exists)
 

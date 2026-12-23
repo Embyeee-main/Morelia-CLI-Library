@@ -1,8 +1,8 @@
 from typing import Any, Callable
 
-from app_data import CallbackArgs
-from errors import SubjectDoesNotExistsError, SubjectExistsError
-from utils import (add_to_dict_if_key_not_exists,
+from .app_data import CallbackArgs
+from .errors import SubjectDoesNotExistsError, SubjectExistsError
+from .utils import (add_to_dict_if_key_not_exists,
                    remove_from_dict_if_key_exists, update_dict_if_key_exists)
 
 

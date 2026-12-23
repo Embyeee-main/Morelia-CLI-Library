@@ -3,8 +3,8 @@ from inspect import Parameter, Signature, signature
 from types import NoneType, UnionType
 from typing import Any, Callable, Union, Unpack, get_args, get_origin
 
-from app_data import CallbackArgs, GlobalEventHook
-from morelina_types import BaseState, NodeReturn, NodeType
+from .app_data import CallbackArgs, GlobalEventHook
+from .morelina_types import BaseState, NodeReturn, NodeType
 
 NO_INPUT_HOOKS = ["enter", "exit"]
 SINGLE_INPUT_HOOKS = ["input", "on_invalid"]
@@ -296,3 +296,15 @@ class HookType(Enum):
         is_generic_map={"args": True},
         allowed_returns=(NoneType, Signature.empty),
     )
+
+
+"""
+class Test(BaseState):
+    pass
+
+
+def test(args: CallbackArgs[Test], value: str) -> float:
+    pass
+
+
+print(HookType.INPUT.value.check_sig_eq(signature(test)))"""

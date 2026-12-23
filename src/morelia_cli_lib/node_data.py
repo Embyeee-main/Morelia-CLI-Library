@@ -1,13 +1,13 @@
 from dataclasses import dataclass
 from typing import Callable, Union
 
-from app_data import (App, BaseState, CallbackArgs,
+from .app_data import (App, BaseState, CallbackArgs,
                       HookCallback, PrevReturnValues)
-from errors import (HookDefinedError, HookNotDefinedError, HookTypeError,
+from .errors import (HookDefinedError, HookNotDefinedError, HookTypeError,
                     NodeDoesNotExistError)
-from hooks import HookType
-from morelina_types import NodeType
-from utils import (check_func_sig_if, hook_matches_node_type,
+from .hooks import HookType
+from .morelina_types import NodeType
+from .utils import (check_func_sig_if, hook_matches_node_type,
                    update_dict_if_key_exists)
 
 
@@ -145,3 +145,4 @@ class NodeInterface:
 
     def remove_update_callback(self) -> None:
         self.remove_callback(HookType.UPDATE)
+
