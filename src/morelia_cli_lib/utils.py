@@ -8,6 +8,7 @@ from .morelina_types import NodeType, NoFunction
 
 
 def call_func_if_not_none(func: Callable[[Any], Any], **kwargs) -> Any:
+    """Call func, or return NoFunction.NO_FUNC if it is None."""
     if func is None:
         return NoFunction.NO_FUNC
     return func(**kwargs)
@@ -19,6 +20,7 @@ def add_to_dict_if_key_not_exists(
     dict_: dict[str, Any],
     raises: MoreliaException = None,
 ) -> dict[str, Any]:
+    """Add a new key; raise ``raises`` or NodeExistsError if present."""
     if key not in dict_:
         dict_[key] = value
     else:
@@ -29,6 +31,7 @@ def add_to_dict_if_key_not_exists(
 def remove_from_dict_if_key_exists(
     key: str, dict_: dict[str, Any], raises: MoreliaException = None
 ) -> dict[str, Any]:
+    """Remove a key; raise ``raises`` or NodeDoesNotExistError if absent."""
     if key in dict_:
         dict_.pop(key)
     else:
@@ -42,6 +45,7 @@ def update_dict_if_key_exists(
     dict_: dict[str, Any],
     raises: MoreliaException = None,
 ) -> dict[str, Any]:
+    """Replace a value; raise ``raises`` or NodeDoesNotExistError if absent."""
     if key in dict_:
         dict_[key] = value
     else:
@@ -52,6 +56,7 @@ def update_dict_if_key_exists(
 def get_value_from_dict_if_key_exists(
     key: str, dict_: dict[str, Any], raises: MoreliaException = None
 ) -> Any:
+    """Return a value; raise ``raises`` or NodeDoesNotExistError if absent."""
     if key in dict_:
         return dict_[key]
     else:
@@ -59,6 +64,7 @@ def get_value_from_dict_if_key_exists(
 
 
 def hook_matches_node_type(node_type: NodeType, hook_type: HookType) -> bool:
+    """Return True if the node type supports the hook type."""
     hook_name = hook_type.name.lower()
     match node_type:
         case NodeType.NO_INPUT:
@@ -75,6 +81,12 @@ def hook_matches_node_type(node_type: NodeType, hook_type: HookType) -> bool:
 def check_func_sig_if(
     hook_type: HookType, func: Callable[[Any], Any], check: bool = True
 ) -> None:
+    """
+    Validate a callback's signature when check is true.
+
+    Raises:
+        CallbackTypeMissmatchError: The signature is wrong.
+    """
     if check:
         sig = get_signature(func)
         if not hook_type.value.check_sig_eq(sig):

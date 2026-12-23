@@ -19,6 +19,7 @@ def set_hooks_to_default(
     single_input_hooks: list[str],
     multi_input_hooks: list[str],
 ) -> None:
+    """Set every callback slot that applies to the node type to None."""
     for hook in no_input_hooks:
         hooks[name][hook] = None
 
@@ -32,6 +33,9 @@ def set_hooks_to_default(
 
 
 def parse_generic(_input: str) -> str:
+    """
+    Reduce an annotation string to its class name, without type arguments.
+    """
     _input = _input.removeprefix("<class '").removesuffix("'>")
     index = _input.find("[")
     if index == -1:
@@ -48,6 +52,7 @@ def get_signature(func: Callable) -> Signature:
 
 
 def union_members(annotation: Any) -> tuple:
+    """Return the types in a union, or the annotation alone as a tuple."""
     if get_origin(annotation) in (Union, UnionType):
         return get_args(annotation)
     return (NoneType if annotation is None else annotation,)
@@ -61,6 +66,11 @@ def check_annotations(
     is_generic: bool = False,
 ) -> bool:
 
+    """
+    Compare a required parameter with a callback's parameter.
+
+    Each parameter is a (name, Parameter) pair, so names must match too.
+    """
     p_anno = p_para[1].annotation
     o_anno = o_para[1].annotation
     if is_generic and (parse_generic(str(p_anno)) == parse_generic(str(o_anno))):
@@ -81,6 +91,7 @@ def check_annotations(
 
 
 class HookTypeSig:
+    """A required callback signature and how strictly to check it."""
     def __init__(
         self,
         sig: Signature,
@@ -103,6 +114,7 @@ class HookTypeSig:
         self.allowed_returns = allowed_returns
 
     def check_sig_eq(self, other: Signature) -> bool:
+        """Return True if the signature satisfies this requirement."""
         if not len(other.parameters) == len(self.sig.parameters):
             return False
         for this_p, other_p in zip(
@@ -133,6 +145,11 @@ class HookTypeSig:
 
 
 class HookType(Enum):
+    """
+    Every kind of callback, with its required signature.
+
+    See the NodeInterface and App methods for what each one does.
+    """
     ENTER = HookTypeSig(
         Signature(
             [
